@@ -28,10 +28,14 @@ async function refreshState() {
   }
 }
 
-const UI_VERSION = '2.2.9';
+const UI_VERSION = '2.2.11';
 
 function isPlayerTab(url) {
-  return /music\.youtube\.com|open\.spotify\.com|play\.spotify\.com|music\.apple\.com/.test(url || '');
+  try {
+    return ['music.youtube.com', 'open.spotify.com', 'play.spotify.com', 'music.apple.com'].includes(new URL(url).hostname);
+  } catch (_) {
+    return false;
+  }
 }
 
 async function openMixerOnTab(tab) {
@@ -76,4 +80,24 @@ document.getElementById('btnStop').addEventListener('click', async () => {
   }
 });
 
+async function browserCheck() {
+  const el = document.getElementById('diag');
+  if (!el) return;
+  try {
+    const d = await chrome.runtime.sendMessage({ type: 'GET_DIAG' });
+    const name = d && d.chromium ? 'engine ' + d.chromium : 'this browser';
+    const missing = [];
+    if (!d || !d.tabCapture) missing.push('tab audio capture');
+    if (!d || !d.offscreen) missing.push('offscreen audio');
+    el.textContent = missing.length
+      ? 'Browser check (' + name + '): missing ' + missing.join(' and ') + '. AuDioPrism needs both; it works in an up-to-date browser on a computer.'
+      : 'Browser check (' + name + '): tab audio capture and offscreen audio are both here.';
+    el.classList.toggle('bad', missing.length > 0);
+  } catch (_) {
+    el.textContent = 'Browser check: the engine did not answer.';
+    el.classList.add('bad');
+  }
+}
+
 refreshState();
+browserCheck();

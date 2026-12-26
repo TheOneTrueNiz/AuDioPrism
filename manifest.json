@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "AuDioPrism",
-  "version": "2.2.9",
-  "description": "8D spatial audio mixer for YouTube Music, Spotify and Apple Music tabs. Runs entirely in your browser.",
+  "version": "2.2.11",
+  "minimum_chrome_version": "116",
+  "description": "8D spatial audio mixer for YouTube Music, Spotify and Apple Music tabs. Sound is processed entirely in your browser.",
   "icons": {
     "128": "icons/prism-icon.png"
   },
@@ -32,7 +33,6 @@
   "permissions": [
     "tabCapture",
     "offscreen",
-    "tabs",
     "activeTab",
     "scripting",
     "storage"

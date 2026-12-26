@@ -6,6 +6,13 @@ let capturingTabId = null;
 let offscreenReady = false;
 let readyWaiters = [];
 
+// The captured tab's id, kept across a restart of this worker.
+const restored = chrome.storage.session.get('capturingTabId').then((d) => { capturingTabId = d.capturingTabId ?? null; });
+function setCapturingTab(tabId) {
+    capturingTabId = tabId;
+    return chrome.storage.session.set({ capturingTabId: tabId });
+}
+
 function sleep(ms) {
     return new Promise((r) => setTimeout(r, ms));
 }
@@ -60,15 +67,16 @@ async function isEngineRunning() {
 }
 
 async function startEngine(tabId, snapshot) {
+    await restored;
     await ensureOffscreenDocument();
 
     if (await isEngineRunning()) {
         engineOn = true;
-        capturingTabId = capturingTabId || tabId;
         if (snapshot) chrome.runtime.sendMessage({ type: 'SNAPSHOT', snapshot }).catch(() => {});
         return { ok: true, already: true };
     }
 
+    await setCapturingTab(tabId); // before the start, so a tab that leaves meanwhile is noticed
     const streamId = await new Promise((resolve, reject) => {
         chrome.tabCapture.getMediaStreamId(
             { targetTabId: tabId, consumerTabId: null },
@@ -93,7 +101,6 @@ async function startEngine(tabId, snapshot) {
     }
 
     engineOn = true;
-    capturingTabId = tabId;
     return { ok: true };
 }
 
@@ -108,7 +115,7 @@ async function stopEngine() {
     }
     offscreenReady = false;
     engineOn = false;
-    capturingTabId = null;
+    await setCapturingTab(null);
 
     const tabs = await queryPlayerTabs();
     for (const tab of tabs) {
@@ -122,6 +129,21 @@ const PLAYER_URLS = [
     '*://play.spotify.com/*',
     '*://music.apple.com/*'
 ];
+
+// The engine must not outlive its music tab: stop when that tab closes or moves to a site that is not a player.
+// (Tab capture survives navigation, so without this the next site's sound would be processed too.)
+// Without the `tabs` permission, tab.url is only visible on our four sites: undefined means "somewhere else".
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+    await restored;
+    if (tabId === capturingTabId) stopEngine();
+});
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+    await restored;
+    if (tabId !== capturingTabId || info.status !== 'loading') return;
+    let host = '';
+    try { host = new URL(tab.url).hostname; } catch (_) { /* not visible: not a player */ }
+    if (!PLAYER_URLS.some((p) => p === '*://' + host + '/*')) stopEngine();
+});
 
 async function queryPlayerTabs() {
     const chunks = await Promise.all(PLAYER_URLS.map((url) => chrome.tabs.query({ url })));
@@ -169,7 +191,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === 'ENGINE_STOPPED' || msg.type === 'ENGINE_ERROR') {
         if (msg.type === 'ENGINE_STOPPED') {
             engineOn = false;
-            capturingTabId = null;
+            restored.then(() => setCapturingTab(null));
         }
         broadcastToPlayers(msg);
         return false;
@@ -184,6 +206,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // Relayed only when they originated in a tab, so this cannot loop.
     if (sender.tab && (msg.type === 'UPDATE_KNOB' || msg.type === 'SET_PARAM' || msg.type === 'TOGGLE_MODULE' || msg.type === 'SNAPSHOT' || msg.type === 'SET_BYPASS')) {
         chrome.runtime.sendMessage(msg).catch(() => {});
+        return false;
+    }
+
+    // The popup's browser check: are the two APIs the engine needs here? Read where capture runs; shown in the popup, never sent.
+    if (msg.type === 'GET_DIAG') {
+        const brands = (self.navigator && navigator.userAgentData && navigator.userAgentData.brands) || [];
+        const chromium = brands.find((x) => x.brand === 'Chromium');
+        sendResponse({
+            tabCapture: !!(chrome.tabCapture && typeof chrome.tabCapture.getMediaStreamId === 'function'),
+            offscreen: !!(chrome.offscreen && typeof chrome.offscreen.createDocument === 'function'),
+            chromium: chromium ? chromium.version : ''
+        });
         return false;
     }
 
@@ -203,7 +237,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         startEngine(tabId, msg.snapshot)
             .then((res) => sendResponse(res))
-            .catch((err) => sendResponse({ ok: false, error: String(err.message || err) }));
+            .catch((err) => {
+                if (capturingTabId === tabId) setCapturingTab(null);
+                sendResponse({ ok: false, error: String(err.message || err) });
+            });
         return true;
     }
 
@@ -217,7 +254,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             let stale = true;
             try {
                 const ping = await chrome.tabs.sendMessage(tabId, { type: 'PING_UI' });
-                stale = !ping || ping.version !== '2.2.9';
+                stale = !ping || ping.version !== '2.2.11';
             } catch (_) {
                 stale = true;
             }

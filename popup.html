@@ -112,6 +112,8 @@
       border: 1px solid color-mix(in srgb, var(--md-error) 55%, transparent);
     }
     .btn-stop:hover { background: rgba(255, 180, 171, 0.1); }
+    .hint.diag { margin-top: 10px; opacity: 0.85; }
+    .hint.diag.bad { color: var(--md-error); opacity: 1; }
     .hint {
       margin: 4px 0 0;
       text-align: center;
@@ -131,6 +133,7 @@
   <button id="btnStart" class="btn btn-primary" type="button">Open mixer</button>
   <button id="btnStop" class="btn btn-stop" type="button">Stop engine</button>
   <p class="hint" id="hint">Open YouTube Music, Spotify, or Apple Music in this tab.</p>
+  <p class="hint diag" id="diag">Browser check: asking the engine…</p>
   <script src="popup.js"></script>
 </body>
 </html>
